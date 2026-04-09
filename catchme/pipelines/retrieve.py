@@ -28,6 +28,7 @@ from datetime import time as dtime
 from ..extractors.file import read_file_content
 from ..extractors.url import fetch_url_content
 from ..services.llm import LLM
+from ..services.providers import LOCAL_OPENAI_COMPAT_PROVIDERS
 
 log = logging.getLogger(__name__)
 
@@ -180,26 +181,82 @@ def _toc_entry(node: dict) -> dict:
     }
 
 
+def _last_json_dict(raw: str) -> dict | None:
+    """Parse the last top-level JSON object in *raw*.
+
+    Reasoning models (e.g. Qwen via Ollama) often prepend ``Thinking Process:`` or
+    numbered steps, then emit the real payload.  The first successful ``{...}`` in
+    document order can be a spurious fragment; the structured answer is usually
+    the **last** complete object :meth:`~json.JSONDecoder.raw_decode` can parse.
+    """
+    dec = json.JSONDecoder()
+    last: dict | None = None
+    for i, ch in enumerate(raw):
+        if ch != "{":
+            continue
+        try:
+            val, _end = dec.raw_decode(raw, i)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(val, dict):
+            last = val
+    return last
+
+
 def _llm_json(
     llm: LLM, prompt: str, temperature: float = 0.3, max_tokens: int | None = None
 ) -> dict:
     """Call LLM expecting a JSON response, with robust parsing."""
+    import re
+
+    from ..services import load_config
+
+    fallback = {"reasoning": "", "action": "answer", "selected": [], "useful": []}
     prompt = _truncate_prompt(prompt)
+    provider = ((load_config().get("llm") or {}).get("provider") or "").strip().lower()
+    # Ollama supports OpenAI-style json_object on /v1/chat/completions; without it,
+    # local models often emit long "reasoning" prose and hit max_tokens mid-JSON.
+    extra: dict = {}
+    if provider not in LOCAL_OPENAI_COMPAT_PROVIDERS or provider == "ollama":
+        extra["response_format"] = {"type": "json_object"}
+
     raw = llm.complete(
         [{"role": "user", "content": prompt}],
         temperature=temperature,
         max_tokens=max_tokens,
+        **extra,
     )
     raw = raw.strip()
-    if raw.startswith("```"):
-        raw = raw.split("\n", 1)[-1]
-        if raw.endswith("```"):
-            raw = raw[:-3]
+    if not raw:
+        log.warning(
+            "LLM returned empty content for a retrieve JSON step; browse/ask routing may "
+            "fall back to a generic answer. If this persists, check the model and Ollama logs."
+        )
+        return fallback
+
+    # 1) Strip markdown fences and try direct parse.
+    cleaned = raw.strip()
+    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+    cleaned = re.sub(r"\s*```$", "", cleaned)
+    cleaned = cleaned.strip()
+
+    # Try direct parse first
     try:
-        return json.loads(raw)
+        obj = json.loads(cleaned)
+        if isinstance(obj, dict):
+            return obj
     except json.JSONDecodeError:
-        log.warning("LLM returned non-JSON: %s", raw[:200])
-        return {"reasoning": raw, "action": "answer", "selected": [], "useful": []}
+        pass
+
+    # 2) Scan embedded JSON (handles thinking preambles).
+    embedded = _last_json_dict(raw)
+    if embedded is not None:
+        return embedded
+
+    # 3) Total parse failure.
+    log.warning("LLM returned non-JSON: %s", raw[:200])
+    fallback["reasoning"] = raw[:2000]
+    return fallback
 
 
 # ── Time-aware pre-filtering ───────────────────────────────────────────────
@@ -213,7 +270,7 @@ def _resolve_time_range(query: str, llm: LLM) -> dict | None:
     """
     cfg_rc = _load_retrieve_config()
     temp = cfg_rc.get("temperature_time_resolve", 0.1)
-    max_tok = cfg_rc.get("max_tokens_time_resolve", 300)
+    max_tok = int(cfg_rc.get("max_tokens_time_resolve", 512))
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M %A")
     prompt = _get_prompt("retrieve_time_resolve").format(now=now_str, query=query)

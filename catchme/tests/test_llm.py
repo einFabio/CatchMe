@@ -16,6 +16,7 @@ from catchme.services.llm import (
     LLMBudgetExhausted,
     _CallBudget,
     _TokenTracker,
+    _merge_ollama_reasoning_effort,
     load_usage_from_disk,
 )
 from catchme.services.providers import PROVIDERS, get_default_api_url
@@ -80,6 +81,36 @@ class TestCallBudget:
         assert b.count == 1000
         assert b.remaining == 0
         assert b.acquire() is False
+
+
+class TestMergeOllamaReasoningEffort:
+    def test_ollama_adds_none(self, monkeypatch):
+        monkeypatch.setattr(
+            "catchme.services.llm._load_llm_config",
+            lambda: {"provider": "ollama"},
+        )
+        out = _merge_ollama_reasoning_effort({"temperature": 0.1})
+        assert out["temperature"] == 0.1
+        assert out["extra_body"]["reasoning_effort"] == "none"
+
+    def test_non_ollama_unchanged(self, monkeypatch):
+        monkeypatch.setattr(
+            "catchme.services.llm._load_llm_config",
+            lambda: {"provider": "openai"},
+        )
+        inp = {"foo": 1}
+        assert _merge_ollama_reasoning_effort(inp) is inp
+
+    def test_preserves_explicit_reasoning_effort(self, monkeypatch):
+        monkeypatch.setattr(
+            "catchme.services.llm._load_llm_config",
+            lambda: {"provider": "ollama"},
+        )
+        out = _merge_ollama_reasoning_effort(
+            {"extra_body": {"reasoning_effort": "high", "x": 1}}
+        )
+        assert out["extra_body"]["reasoning_effort"] == "high"
+        assert out["extra_body"]["x"] == 1
 
 
 # ── _TokenTracker ──

@@ -41,6 +41,28 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
+
+def _assistant_text_from_response(resp: Any) -> str:
+    """Return assistant text; some local servers fill ``reasoning*`` instead of ``content``."""
+    if not getattr(resp, "choices", None):
+        return ""
+    choice = resp.choices[0]
+    msg = choice.message
+    content = getattr(msg, "content", None)
+    if isinstance(content, str) and content.strip():
+        return content.strip()
+    for attr in ("reasoning_content", "reasoning"):
+        alt = getattr(msg, attr, None)
+        if isinstance(alt, str) and alt.strip():
+            return alt.strip()
+    fr = getattr(choice, "finish_reason", None)
+    log.debug(
+        "assistant message empty after content/reasoning fallbacks (finish_reason=%s)",
+        fr,
+    )
+    return ""
+
+
 _MIME_MAP = {
     "jpg": "jpeg",
     "jpeg": "jpeg",
@@ -60,6 +82,24 @@ def _load_llm_config() -> dict[str, Any]:
     from catchme.services import load_config
 
     return load_config().get("llm", {})
+
+
+def _merge_ollama_reasoning_effort(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """For Ollama, default ``reasoning_effort: "none"`` via ``extra_body``.
+
+    Some models (e.g. Qwen3.5) otherwise emit a long "Thinking Process" in
+    ``message.content`` before the assistant answer, which can exhaust
+    ``max_tokens`` on structured JSON steps.  Caller-supplied
+    ``extra_body["reasoning_effort"]`` wins if already set.
+    """
+    cfg = _load_llm_config()
+    if (cfg.get("provider") or "").strip().lower() != "ollama":
+        return kwargs
+    merged = dict(kwargs)
+    extra_body: dict[str, Any] = dict(merged.get("extra_body") or {})
+    extra_body.setdefault("reasoning_effort", "none")
+    merged["extra_body"] = extra_body
+    return merged
 
 
 class _CallBudget:
@@ -315,6 +355,7 @@ class LLM:
     ) -> str:
         """Blocking chat completion.  Returns the assistant's text."""
         self._check_budget()
+        kwargs = _merge_ollama_reasoning_effort(kwargs)
         resp = self.client.chat.completions.create(
             model=self.model,
             messages=messages,
@@ -327,7 +368,7 @@ class LLM:
                 resp.usage.prompt_tokens or 0,
                 resp.usage.completion_tokens or 0,
             )
-        return resp.choices[0].message.content or ""
+        return _assistant_text_from_response(resp)
 
     def stream(
         self,
@@ -338,6 +379,7 @@ class LLM:
     ) -> Iterator[str]:
         """Streaming chat completion.  Yields content-delta strings."""
         self._check_budget()
+        kwargs = _merge_ollama_reasoning_effort(kwargs)
         resp = self.client.chat.completions.create(
             model=self.model,
             messages=messages,
@@ -361,6 +403,7 @@ class LLM:
     ) -> str:
         """Async chat completion.  Returns the assistant's text."""
         self._check_budget()
+        kwargs = _merge_ollama_reasoning_effort(kwargs)
         resp = await self.aclient.chat.completions.create(
             model=self.model,
             messages=messages,
@@ -373,7 +416,7 @@ class LLM:
                 resp.usage.prompt_tokens or 0,
                 resp.usage.completion_tokens or 0,
             )
-        return resp.choices[0].message.content or ""
+        return _assistant_text_from_response(resp)
 
     async def astream(
         self,
@@ -384,6 +427,7 @@ class LLM:
     ) -> AsyncIterator[str]:
         """Async streaming chat completion.  Yields content-delta strings."""
         self._check_budget()
+        kwargs = _merge_ollama_reasoning_effort(kwargs)
         resp = await self.aclient.chat.completions.create(
             model=self.model,
             messages=messages,

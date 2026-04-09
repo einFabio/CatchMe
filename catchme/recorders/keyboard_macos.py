@@ -16,6 +16,7 @@ import threading
 import time
 
 import Quartz
+from CoreFoundation import CFRunLoopRun
 from AppKit import NSEvent
 from ApplicationServices import (
     AXUIElementCopyAttributeValue,
@@ -121,7 +122,7 @@ class KeyboardRecorder:
             self._loop = Quartz.CFRunLoopGetCurrent()
             Quartz.CFRunLoopAddSource(self._loop, src, Quartz.kCFRunLoopDefaultMode)
             Quartz.CGEventTapEnable(tap, True)
-            Quartz.CFRunLoopRun()
+            CFRunLoopRun()
 
         def _run_ax():
             system = AXUIElementCreateSystemWide()

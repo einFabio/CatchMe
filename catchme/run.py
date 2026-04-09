@@ -352,11 +352,12 @@ def cmd_awake() -> None:
 # ── web (frontend server) ──
 
 
-def cmd_web(port: int | None = None, host: str | None = None) -> None:
+def cmd_web(port: int | None = None, host: str | None = None, *, debug: bool = False) -> None:
     """Start the web viewer (frontend). Ctrl+C to stop."""
     import logging
 
-    logging.basicConfig(level=logging.WARNING, format="  %(levelname)s  %(message)s")
+    log_level = logging.DEBUG if debug else logging.WARNING
+    logging.basicConfig(level=log_level, format="  %(levelname)s  %(message)s")
 
     from catchme.services import load_config
 
@@ -389,15 +390,17 @@ def cmd_web(port: int | None = None, host: str | None = None) -> None:
     _p(f"  {PURPLE}{BOLD}CatchMe{RST}  {DIM}·{RST}  {CYAN}▶ web{RST}")
     _p(f"  {DIM}{'─' * 42}{RST}")
     _p(f"  {DIM}url{RST}    {CYAN}http://{final_host}:{final_port}{RST}")
+    if debug:
+        _p(f"  {YELLOW}debug{RST}   {DIM}Flask debug on (tracebacks in browser; Do not use on untrusted networks){RST}")
     _p(f"  {DIM}{'─' * 42}{RST}")
     _p(f"  {DIM}Ctrl+C to stop{RST}")
     _p("")
 
-    logging.getLogger("werkzeug").setLevel(logging.ERROR)
+    logging.getLogger("werkzeug").setLevel(logging.INFO if debug else logging.ERROR)
 
     from catchme.web import app
 
-    app.run(host=final_host, port=final_port, debug=False, use_reloader=False)
+    app.run(host=final_host, port=final_port, debug=debug, use_reloader=False)
 
 
 # ── ask (CLI retrieval) ──
@@ -503,6 +506,36 @@ def cmd_cost() -> None:
     _p(f"  {GRAY}last 10 min{RST}  {_fmt(p_10m, c_10m)}")
     _p(f"  {GRAY}today      {RST}  {_fmt(p_day, c_day)}")
     _p(f"  {GRAY}all time   {RST}  {_fmt(p_all, c_all)}")
+    _p(f"  {DIM}{'─' * 42}{RST}")
+    _p("")
+
+
+# ── summarize ──
+
+
+def cmd_summarize() -> None:
+    """Run LLM summarization for today's unsummarized activity nodes."""
+    import logging
+    from datetime import datetime
+
+    logging.basicConfig(level=logging.INFO, format="  %(levelname)s  %(message)s")
+    for _name in ("httpx", "httpcore", "openai", "http.client", "urllib3"):
+        logging.getLogger(_name).setLevel(logging.WARNING)
+
+    from catchme.pipelines.summarize import summarize_tree
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    _p("")
+    _p(f"  {PURPLE}{BOLD}CatchMe{RST}  {DIM}·{RST}  {CYAN}summarize{RST}")
+    _p(f"  {DIM}{'─' * 42}{RST}")
+    _p(f"  {GRAY}summarizing {today} …{RST}")
+    stats = summarize_tree(today)
+    _p(f"  {GRAY}summarized {RST}  {WHITE}{stats.get('summarized', 0)}{RST}")
+    _p(f"  {GRAY}skipped    {RST}  {DIM}{stats.get('skipped', 0)}{RST}")
+    if stats.get("errors"):
+        _p(f"  {RED}errors     {RST}  {stats['errors']}{RST}")
+    if stats.get("msg"):
+        _p(f"  {DIM}{stats['msg']}{RST}")
     _p(f"  {DIM}{'─' * 42}{RST}")
     _p("")
 
@@ -626,7 +659,9 @@ def _print_help() -> None:
     catchme awake              Start recording (backend)
     catchme web                Start web viewer (frontend)
     catchme web -p 9000        Start web viewer on custom port
+    catchme web --debug        Flask debug (browser tracebacks, verbose logging)
     catchme ask -- <question>  Ask about your activity history
+    catchme summarize          Summarize today's unsummarized activity
     catchme cost               Show LLM token usage
     catchme disk               Show disk usage and event count
     catchme ram                Show RAM usage of catchme processes
@@ -637,7 +672,7 @@ def _print_help() -> None:
 
   {BOLD}Config{RST}
     Web port is read from {DIM}catchme/services/config.json → web.port{RST}
-    Override with {CYAN}--port{RST} / {CYAN}-p{RST} flag.
+    Override with {CYAN}--port{RST} / {CYAN}-p{RST}; use {CYAN}--debug{RST} / {CYAN}-d{RST} for Flask debug.
 """)
 
 
@@ -663,12 +698,13 @@ def main() -> None:
     elif cmd == "web":
         port = None
         host = None
+        debug = "--debug" in args or "-d" in args
         for i, a in enumerate(args):
             if a in ("--port", "-p") and i + 1 < len(args):
                 port = int(args[i + 1])
             elif a in ("--host",) and i + 1 < len(args):
                 host = args[i + 1]
-        cmd_web(port=port, host=host)
+        cmd_web(port=port, host=host, debug=debug)
 
     elif cmd == "ask":
         rest = args[1:]
@@ -678,6 +714,9 @@ def main() -> None:
             _p(f"  {RED}query required.{RST}  Usage: catchme ask -- <question>")
             sys.exit(1)
         cmd_ask(query=" ".join(rest))
+
+    elif cmd == "summarize":
+        cmd_summarize()
 
     elif cmd == "cost":
         cmd_cost()

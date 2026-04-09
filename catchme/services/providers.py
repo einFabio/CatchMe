@@ -70,6 +70,9 @@ PROVIDERS: tuple[tuple[str, str, str, str], ...] = (
     ("lmstudio", "LM Studio", "http://localhost:1234/v1", ""),
 )
 
+# OpenAI-compatible HTTP APIs that often mishandle ``response_format: json_object``.
+LOCAL_OPENAI_COMPAT_PROVIDERS: frozenset[str] = frozenset(("ollama", "vllm", "lmstudio"))
+
 
 def get_default_api_url(provider: str) -> str | None:
     """Return the default API URL for a provider name, or None."""

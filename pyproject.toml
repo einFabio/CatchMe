@@ -52,6 +52,9 @@ catchme = "catchme.run:main"
 [tool.pytest.ini_options]
 testpaths = ["catchme/tests"]
 addopts = "-q --tb=short"
+markers = [
+    "integration: live network (e.g. Ollama); opt-in via env flags in each test",
+]
 
 [tool.ruff]
 target-version = "py311"

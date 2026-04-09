@@ -38,6 +38,8 @@ class Organizer:
         scfg = load_config().get("summarize", {})
         self._debounce_sec: float = float(scfg.get("debounce_sec", 3.0))
         max_workers: int = int(scfg.get("max_workers", 2))
+        batch_interval = scfg.get("batch_interval_sec", 0)
+        self._batch_interval: float = float(batch_interval) if batch_interval else 0.0
 
         from .summary_queue import SummaryQueue
 
@@ -49,6 +51,8 @@ class Organizer:
     # ── Event hook (called from Engine emitter — must be lightweight) ──
 
     def on_event(self, event: Event) -> None:
+        if self._batch_interval:
+            return  # batch mode: timer drives processing, not events
         if event.kind == "window":
             key = (event.data.get("app"), event.data.get("title"))
             if key != self._last_window_key:
@@ -62,8 +66,9 @@ class Organizer:
 
     def run(self) -> None:
         """Block until stopped. Waits for boundary events then processes."""
+        interval = self._batch_interval if self._batch_interval else _FALLBACK_INTERVAL
         while not self._stop.is_set():
-            self._pending.wait(timeout=_FALLBACK_INTERVAL)
+            self._pending.wait(timeout=interval)
             if self._stop.is_set():
                 break
             self._pending.clear()

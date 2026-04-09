@@ -57,8 +57,10 @@ _DEFAULTS: dict[str, Any] = {
         "max_select_nodes": 5,
         "max_tokens_step": 800,
         "max_tokens_answer": 2000,
+        "max_tokens_time_resolve": 512,
         "temperature_select": 0.3,
         "temperature_answer": 0.7,
+        "temperature_time_resolve": 0.1,
     },
 }
 

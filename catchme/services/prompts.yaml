@@ -244,6 +244,9 @@ retrieve_time_resolve:
     - When uncertain about the date but there is a vague hint, return the
       last 2 days.
 
+    Do NOT output any thinking, reasoning, or explanation — output the JSON
+    object directly with no preamble.
+
     Return **only** valid JSON (no markdown fences):
     {{
       "has_time": true | false,
@@ -272,6 +275,8 @@ retrieve_time_resolve:
     - 如果只提到了日期而没有具体时间段，start_hour 和 end_hour 设为 null。
     - 如果完全没有时间信息，has_time 设为 false。
     - 无法确定日期但有模糊暗示时，返回最近 2 天。
+
+    不要写「思考过程」、分步推理或 JSON 以外的任何文字；只输出一个 JSON 对象。
 
     仅返回有效的 JSON（不要用 markdown 代码块）：
     {{

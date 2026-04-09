@@ -41,6 +41,6 @@
         "temperature_select": 0.3,
         "temperature_answer": 0.5,
         "temperature_time_resolve": 0.1,
-        "max_tokens_time_resolve": 1000
+        "max_tokens_time_resolve": 512
     }
 }
